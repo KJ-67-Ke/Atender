@@ -13,7 +13,10 @@
 body{background:#000;color:#fff;font:500 17px Barlow,sans-serif;padding:calc(env(safe-area-inset-top) + 20px) 20px 170px;overflow-x:hidden}
 h1,h2,.d,.franja{font-family:Anton,Impact,sans-serif;font-weight:400}
 h1{display:inline-block;background:var(--r);font-size:42px;padding:0 18px;transform:skewX(-10deg) rotate(-3deg);margin-bottom:24px}
-button,input{font:700 18px Barlow,sans-serif}
+button,input,textarea{font:700 18px Barlow,sans-serif}
+textarea{display:block;width:100%;border:0;border-left:8px solid var(--r);border-radius:0;background:#fff;color:#000;padding:8px}
+article{cursor:pointer}
+dd{font-size:22px;font-weight:700;margin-bottom:8px}
 button{border:0;cursor:pointer;color:#fff;background:var(--r);min-height:52px;transition:transform .1s}
 button:active{transform:scale(.95) rotate(-2deg)}
 button:disabled{background:#333;color:#aaa}
@@ -48,34 +51,73 @@ input[type=checkbox]{width:24px;height:24px;accent-color:var(--r);vertical-align
 <main id="vista"></main>
 <nav id="menu" aria-label="Categorías"></nav>
 <button id="boton" aria-expanded="false">MENÚ</button>
+<script src="db.js?v=1"></script>
 <script>
 const $ = s => document.querySelector(s);
 const secciones = {estadisticas:'Estadísticas', asistencias:'Asistencias', notas:'Notas', jornadas:'Jornadas', informes:'Informes', ajustes:'Ajustes'};
+let datos = [], compacta = false;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const titulo = t => `<h1>${t}</h1>`;
-const campo = (t, tipo='text', valor='') => `<label>${t}<input type="${tipo}" value="${valor}"></label>`;
+const p2 = n => String(n).padStart(2,'0');
+const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const dia = f => f.split('-').reverse().join('/');
+const campo = (t, n, v='', tipo='text', extra='') => `<label>${t}<input name="${n}" type="${tipo}" value="${esc(v)}" ${extra}></label>`;
 const fila = (...c) => `<div class="fila">${c.join('')}</div>`;
-const ficha = (n, extra) => `<article><p class="d" style="font-size:20px;color:var(--r)">EJEMPLO ${n}</p><h2>Tren 00000</h2><p>Vagón 0, plaza 00</p><p><b>${extra}</b></p></article>`;
+const marca = a => [a.dePaso ? 'De paso' : '', a.reasig ? '⇄ Reasignación' : ''].filter(Boolean).join(' · ');
+const ficha = a => `<article onclick="location.hash='ver-${a.id}'"><h2>Tren ${esc(a.tren)}</h2><p>Vagón ${esc(a.vagon) || '—'}, plaza ${esc(a.plaza) || '—'}</p><p>${dia(a.fecha)} ${a.hora}</p><p><b>${marca(a)}</b></p></article>`;
 
 function inicio(){
-  return titulo('ATENDEX') + `<p class="d">0</p><h2>asistencias hoy</h2><p class="gris">Prototipo: todavía no se guarda nada.</p>
-  <button class="ancho blanco" onclick="location.hash='nueva'">+ Asistencia</button>`;
+  const h = datos.filter(a => a.fecha === hoy());
+  return titulo('ATENDEX') + `<p class="d">${h.length}</p><h2>${h.length === 1 ? 'asistencia' : 'asistencias'} hoy</h2>
+  <button class="ancho blanco" onclick="location.hash='nueva'">+ Asistencia</button>` + (h.length ? `<p class="gris" style="margin:24px 0 8px">Última de hoy</p>${ficha(h[0])}` : '');
 }
-function nueva(){
-  const a = new Date(), p = n => String(n).padStart(2,'0');
-  return titulo('NUEVA') + fila(campo('Tren')) + fila(campo('Vagón'), campo('Plaza'))
-  + fila(campo('Fecha','date',`${a.getFullYear()}-${p(a.getMonth()+1)}-${p(a.getDate())}`), campo('Hora','time',`${p(a.getHours())}:${p(a.getMinutes())}`))
-  + fila(campo('Observaciones'))
-  + fila('<label><input type="checkbox"> De paso</label>', `<label><input type="checkbox" onchange="$('#extra').classList.toggle('abierto',this.checked)"> Reasignación</label>`)
-  + `<div id="extra"><div>${fila(campo('Nuevo tren (opcional)'))}${fila(campo('Nuevo vagón'), campo('Nueva plaza'))}</div></div>
-  <button class="ancho" disabled>Guardar (llega en la fase 4)</button>`;
+function formulario(a){
+  const d = new Date(), r = a?.reasig || {};
+  return titulo(a ? 'EDITAR' : 'NUEVA') + `<form id="form" data-id="${a?.id || ''}">`
+  + fila(campo('Tren','tren',a?.tren,'text','required')) + fila(campo('Vagón','vagon',a?.vagon), campo('Plaza','plaza',a?.plaza))
+  + fila(campo('Fecha','fecha',a?.fecha || hoy(),'date','required'), campo('Hora','hora',a?.hora || `${p2(d.getHours())}:${p2(d.getMinutes())}`,'time','required'))
+  + fila(`<label>Observaciones<textarea name="obs" rows="3">${esc(a?.obs)}</textarea></label>`)
+  + fila(`<label><input type="checkbox" name="dePaso" ${a?.dePaso ? 'checked' : ''}> De paso</label>`, `<label><input type="checkbox" name="hayReasig" ${a?.reasig ? 'checked' : ''} onchange="$('#extra').classList.toggle('abierto',this.checked)"> Reasignación</label>`)
+  + `<div id="extra" class="${a?.reasig ? 'abierto' : ''}"><div>${fila(campo('Nuevo tren (opcional)','rtren',r.tren))}${fila(campo('Nuevo vagón','rvagon',r.vagon), campo('Nueva plaza','rplaza',r.plaza))}</div></div>
+  <button class="ancho">Guardar</button></form>`;
+}
+function detalle(a){
+  const lista = o => [['Tren',o.tren],['Vagón',o.vagon],['Plaza',o.plaza]].filter(x => x[1]).map(([k,v]) => `<dt class="gris">${k}</dt><dd>${esc(v)}</dd>`).join('');
+  return titulo('FICHA') + `<p>${dia(a.fecha)} ${a.hora} <b>${a.dePaso ? '· De paso' : ''}</b></p><h2>Original</h2><dl>${lista(a)}</dl>`
+  + (a.reasig ? `<h2 style="color:#ff4050">⇄ Reasignación</h2><dl>${lista(a.reasig) || '<dd>Sin datos nuevos</dd>'}</dl>` : '')
+  + (a.obs ? `<h2>Observaciones</h2><p style="white-space:pre-wrap">${esc(a.obs)}</p>` : '')
+  + `<button class="ancho blanco" onclick="location.hash='editar-${a.id}'">Editar</button>
+  <button class="ancho" onclick="this.hidden=true;$('#conf').hidden=false">Eliminar</button>
+  <div id="conf" hidden><p style="margin-top:20px">¿Eliminar esta asistencia? No se puede deshacer.</p><button class="ancho" onclick="eliminar('${a.id}')">Sí, eliminar</button><button class="ancho blanco" onclick="pintar()">Cancelar</button></div>`;
 }
 function asistencias(){
-  return titulo('ASISTENCIAS') + fila(`<button onclick="$('#lista').className=''">Pokédex</button>`, `<button onclick="$('#lista').className='compacta'">Compacta</button>`)
-  + `<div id="lista">${ficha(2,'De paso')}${ficha(1,'⇄ Reasignación')}</div>`;
+  return titulo('ASISTENCIAS') + fila(`<button onclick="compacta=false;pintar()">Pokédex</button>`, `<button onclick="compacta=true;pintar()">Compacta</button>`)
+  + `<div class="${compacta ? 'compacta' : ''}">${datos.map(ficha).join('') || '<p class="gris">Aún no hay asistencias. Crea la primera desde Inicio.</p>'}</div>`;
 }
+async function cargar(){
+  datos = (await DB.todas()).sort((a,b) => (b.fecha+b.hora).localeCompare(a.fecha+a.hora));
+}
+async function eliminar(id){
+  try { await DB.borrar(id); await cargar(); location.hash = 'asistencias'; }
+  catch { alert('No se ha podido eliminar.'); }
+}
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  for (const k in f) f[k] = f[k].trim();
+  const previa = datos.find(a => a.id === e.target.dataset.id);
+  const a = {id: previa?.id || Date.now().toString(36) + Math.random().toString(36).slice(2), creada: previa?.creada || new Date().toISOString(),
+    tren:f.tren, vagon:f.vagon, plaza:f.plaza, fecha:f.fecha, hora:f.hora, obs:f.obs, dePaso:!!f.dePaso,
+    reasig: f.hayReasig ? {tren:f.rtren, vagon:f.rvagon, plaza:f.rplaza} : null};
+  try { await DB.guardar(a); await cargar(); location.hash = 'ver-' + a.id; }
+  catch { alert('No se ha podido guardar. Inténtalo de nuevo.'); }
+});
 function pintar(){
   const h = location.hash.slice(1);
-  const html = h === 'nueva' ? nueva() : h === 'asistencias' ? asistencias()
+  const [ruta, id] = h.split('-');
+  const a = datos.find(x => x.id === id);
+  const html = ruta === 'nueva' ? formulario() : ruta === 'editar' && a ? formulario(a) : ruta === 'ver' && a ? detalle(a)
+    : h === 'asistencias' ? asistencias()
     : secciones[h] ? titulo(secciones[h].toUpperCase()) + '<p class="gris">Sección pendiente de desarrollo.</p>'
     : inicio();
   $('#vista').innerHTML = `<div class="vista">${html}</div>`;
@@ -92,7 +134,8 @@ $('#menu').innerHTML = [['inicio','Inicio'], ...Object.entries(secciones)]
 $('#menu').onclick = e => { const id = e.target.dataset.ir; if (id) { location.hash = id; menu(false); } };
 $('#boton').onclick = () => menu(!$('#menu').classList.contains('abierto'));
 addEventListener('hashchange', pintar);
-pintar();
+navigator.storage?.persist?.();
+cargar().then(pintar).catch(() => $('#vista').textContent = 'No se ha podido abrir la base de datos.');
 </script>
 </body>
 </html>
